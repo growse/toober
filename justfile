@@ -6,4 +6,5 @@ fmt:
     cargo fmt
 
 fix:
+    just fmt
     cargo clippy --fix --allow-dirty

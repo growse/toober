@@ -3,10 +3,11 @@ use atomic_float::AtomicF32;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{BufferSize, ChannelCount, Device, InputCallbackInfo, SampleRate, Stream, StreamConfig};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
-use std::sync::atomic::{AtomicBool, Ordering};
 use tracing::info;
 
+/// A wrapper around a PCM Stream that can output a current meter level
 pub struct StreamWithMeter {
     meter: Arc<AtomicF32>,
     stream: Option<Stream>,
@@ -50,7 +51,7 @@ impl StreamWithMeter {
     }
 }
 
-pub const FLOOR: f32 = -60.0;
+pub const FLOOR: f32 = -40.0;
 
 trait ToDb {
     fn to_db(&self) -> f32;

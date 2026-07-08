@@ -1,7 +1,6 @@
 mod app;
 mod stream_with_meter;
 mod widgets;
-
 use crate::app::App;
 use crate::stream_with_meter::{StreamWithMeter, new_stream_with_meter};
 use anyhow::Result;
@@ -18,7 +17,7 @@ use signal_hook::iterator::Signals;
 use std::ffi::c_int;
 use std::sync::mpsc;
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use std::{io, thread};
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
@@ -26,6 +25,7 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 const INPUT_SAMPLE_RATE: u32 = 48000;
+const PEAK_DECAY_RATE_DB_PER_SECOND: f32 = 2.0;
 
 fn main() {
     if let Err(err) = run() {
@@ -108,11 +108,7 @@ fn run() -> Result<()> {
     // Create the audio I/O
     let input_stream = setup_streams()?;
 
-    let app = App {
-        input: input_stream,
-        shutdown_rx: rx,
-        shutdown_tx: tx,
-    };
+    let app = App::new(input_stream, rx, tx);
 
     start_ui(app)?;
 
@@ -155,9 +151,20 @@ fn ui_event_loop(
         if app.shutdown_rx.try_recv().is_ok() {
             break;
         }
+
+        // Input peak level decay.
+        let elapsed = app.input_peak_hold_last_update.elapsed();
+        if app.input.level() > app.input_peak_hold_db {
+            app.input_peak_hold_db = app.input.level();
+            app.input_peak_hold_last_update = Instant::now();
+        } else {
+            app.input_peak_hold_db -= elapsed.as_secs_f32() * PEAK_DECAY_RATE_DB_PER_SECOND;
+        }
+
         app.draw(terminal)?;
     }
-    app.stop()?;
+    let _ = app.stop();
+
     Ok(())
 }
 
