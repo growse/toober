@@ -1,53 +1,148 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use atomic_float::AtomicF32;
 use cpal::traits::{DeviceTrait, StreamTrait};
-use cpal::{BufferSize, ChannelCount, Device, InputCallbackInfo, SampleRate, Stream, StreamConfig};
+use cpal::{Device, InputCallbackInfo, OutputCallbackInfo, Stream, StreamConfig};
+use rtrb::{Consumer, Producer};
+use std::ops::Sub;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
-use tracing::info;
+use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::time::Instant;
+use tracing::{error, info};
 
 /// A wrapper around a PCM Stream that can output a current meter level
 pub struct StreamWithMeter {
     meter: Arc<AtomicF32>,
-    stream: Option<Stream>,
+    stream: Stream,
+    pub(crate) name: String,
     paused: AtomicBool,
+    pub latency_meter: Arc<AtomicU32>,
 }
 
 impl StreamWithMeter {
+    pub(crate) fn new_input(
+        device: Device,
+        stream_config: StreamConfig,
+        mut rb_producer: Producer<f32>,
+    ) -> Result<StreamWithMeter> {
+        let build_stream =
+            |stream_config: StreamConfig, meter: Arc<AtomicF32>, latency_meter: Arc<AtomicU32>| {
+                device
+                    .build_input_stream(
+                        stream_config,
+                        move |pcm: &[f32], info: &InputCallbackInfo| {
+                            // Put the PCM data into the RB
+                            if let Err(e) = rb_producer.push_entire_slice(pcm) {
+                                error!("error pushing rb: {}", e);
+                            }
+                            // Calculate the latency
+                            let input_latency = info
+                                .timestamp()
+                                .callback
+                                .sub(info.timestamp().capture)
+                                .as_millis();
+                            latency_meter.store(input_latency as u32, Relaxed);
+                            // Calculate the peak
+                            let peak = pcm.iter().fold(0.0f32, |acc, &x| acc.max(x.abs()));
+                            let db = peak.to_db();
+                            meter.store(db, Relaxed);
+                        },
+                        move |err| error!("stream error: {err}"),
+                        None,
+                    )
+                    .context("Failed to build input stream")
+            };
+        Self::new(device.clone(), stream_config, build_stream)
+    }
+
+    pub(crate) fn new_output(
+        device: Device,
+        stream_config: StreamConfig,
+
+        mut rb_consumer: Consumer<f32>,
+    ) -> Result<StreamWithMeter> {
+        let build_stream =
+            |stream_config: StreamConfig, meter: Arc<AtomicF32>, latency_meter: Arc<AtomicU32>| {
+                device
+                    .build_output_stream(
+                        stream_config,
+                        move |pcm: &mut [f32], info: &OutputCallbackInfo| {
+                            // Shove the PCM from the RB into the output buffer
+                            let (_popped, remainder) = rb_consumer.pop_partial_slice(pcm);
+                            remainder.fill(0.0);
+                            // Calculate the input latency
+                            let output_latency = info
+                                .timestamp()
+                                .playback
+                                .sub(info.timestamp().callback)
+                                .as_millis();
+                            latency_meter.store(output_latency as u32, Relaxed);
+                            // Calculate the current sample peak.
+                            let peak = pcm.iter().fold(0.0f32, |acc, &x| acc.max(x.abs()));
+                            let db = peak.to_db();
+                            meter.store(db, Relaxed);
+                        },
+                        move |err| error!("stream error: {err}"),
+                        None,
+                    )
+                    .context("Unable to build output stream")
+            };
+        Self::new(device.clone(), stream_config, build_stream)
+    }
+
+    fn new(
+        device: Device,
+        stream_config: StreamConfig,
+        build_stream: impl FnOnce(StreamConfig, Arc<AtomicF32>, Arc<AtomicU32>) -> Result<Stream>,
+    ) -> Result<StreamWithMeter> {
+        let name = device.description()?.name().to_string();
+        let meter = Arc::new(AtomicF32::new(FLOOR));
+        let latency_meter = Arc::new(AtomicU32::new(0));
+
+        let stream = build_stream(stream_config, meter.clone(), latency_meter.clone())?;
+        stream.play()?;
+        Ok(StreamWithMeter {
+            meter,
+            stream,
+            paused: AtomicBool::new(false),
+            name,
+            latency_meter,
+        })
+    }
     pub(crate) fn level(&self) -> f32 {
         self.meter.load(Relaxed)
     }
+    pub(crate) fn latency(&self) -> u32 {
+        self.latency_meter.load(Relaxed)
+    }
+
     pub fn is_muted(&self) -> bool {
         self.paused.load(Relaxed)
     }
     pub fn toggle(&mut self) -> Result<()> {
-        if let Some(stream) = &self.stream {
-            if self.is_muted() {
-                if self
-                    .paused
-                    .compare_exchange(true, false, AcqRel, Acquire)
-                    .is_ok()
-                {
-                    info!("Unmuting input");
-                    stream.play()?;
-                }
-            } else {
-                if self
-                    .paused
-                    .compare_exchange(false, true, AcqRel, Acquire)
-                    .is_ok()
-                {
-                    info!("Muting input");
-                    stream.pause()?;
-                    self.meter.store(FLOOR, Release);
-                }
+        if self.is_muted() {
+            if self
+                .paused
+                .compare_exchange(true, false, AcqRel, Acquire)
+                .is_ok()
+            {
+                self.stream.play()?;
+            }
+        } else {
+            if self
+                .paused
+                .compare_exchange(false, true, AcqRel, Acquire)
+                .is_ok()
+            {
+                self.stream.pause()?;
+                self.meter.store(FLOOR, Release);
             }
         }
+
         Ok(())
     }
     pub(crate) fn stop(&self) -> Result<()> {
-        Ok(self.stream.as_ref().unwrap().pause()?)
+        Ok(self.stream.pause()?)
     }
 }
 
@@ -61,39 +156,4 @@ impl ToDb for f32 {
     fn to_db(&self) -> f32 {
         (20.0 * self.max(1e-6).log10()).max(FLOOR)
     }
-}
-
-pub fn new_stream_with_meter(
-    device: Device,
-    channel_count: ChannelCount,
-    sample_rate: SampleRate,
-    buffer_size: BufferSize,
-) -> Result<StreamWithMeter> {
-    let mut i = StreamWithMeter {
-        meter: Arc::new(AtomicF32::new(FLOOR)),
-        stream: None,
-        paused: AtomicBool::new(true),
-    };
-    let input_stream_config = StreamConfig {
-        channels: channel_count,
-        sample_rate,
-        buffer_size,
-    };
-
-    let meter = i.meter.clone();
-
-    let stream = device.build_input_stream(
-        input_stream_config,
-        move |pcm: &[f32], _info: &InputCallbackInfo| {
-            let peak = pcm.iter().fold(0.0f32, |acc, &x| acc.max(x.abs()));
-            let db = peak.to_db();
-            meter.store(db, Relaxed);
-        },
-        move |err| {
-            tracing::error!("stream error: {err}");
-        },
-        None,
-    )?;
-    i.stream = Some(stream);
-    Ok(i)
 }

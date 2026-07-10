@@ -32,6 +32,7 @@ impl<'a> VerticalMeter<'a> {
 const YELLOW_THRESHOLD: i32 = -9;
 const RED_THRESHOLD: i32 = -3;
 
+// TODO make this a StateWidget for storing the peaks in
 impl Widget for VerticalMeter<'_> {
     fn render(self, area: Rect, buf: &mut Buffer)
     where
@@ -90,7 +91,7 @@ impl Widget for VerticalMeter<'_> {
         }
 
         // scale marks alongside, e.g. every -20dB
-        for mark_db in [0, -3, -6, -9, -12, -15, -18, -21, -24, -27, -30] {
+        for mark_db in (0..=39).step_by(3).map(|db| -db).collect::<Vec<_>>() {
             let y = inner.y + inner.height
                 - ((mark_db as f32 - self.floor_db) / -self.floor_db * inner.height as f32) as u16;
             buf.set_string(
