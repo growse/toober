@@ -1,5 +1,5 @@
 mod app;
-mod stream_with_meter;
+mod audio_stream;
 mod widgets;
 use crate::app::App;
 use anyhow::Result;

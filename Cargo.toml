@@ -13,6 +13,6 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23",features = ["env-filter"] }
 tui-logger = { version = "0.18.3", features = ["tracing-support","tracing-subscriber"] }
 atomic_float = "1.1.0"
-tui-checkbox = "0.4.4"
 ratatui-interact = "0.5.3"
 rtrb = "0.3.4"
+human-units = { version = "0.5.4",features = ["si-units"] }

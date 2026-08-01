@@ -822,6 +822,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
+name = "human-units"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de83553769446dd944c447e8379c92872bd8d507a84053eeb0982529e809d59e"
+dependencies = [
+ "human-units-derive",
+ "pastey",
+]
+
+[[package]]
+name = "human-units-derive"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "df5eefd8ef768af6001b5da388a31820eec1bc1fc63ee9ec2208830617e94fca"
+dependencies = [
+ "quote",
+ "syn 2.0.118",
+]
+
+[[package]]
 name = "ident_case"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1490,6 +1510,12 @@ dependencies = [
  "smallvec",
  "windows-link",
 ]
+
+[[package]]
+name = "pastey"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pest"
@@ -2366,6 +2392,7 @@ dependencies = [
  "anyhow",
  "atomic_float",
  "cpal",
+ "human-units",
  "log",
  "ratatui",
  "ratatui-interact",
@@ -2373,7 +2400,6 @@ dependencies = [
  "signal-hook 0.4.4",
  "tracing",
  "tracing-subscriber",
- "tui-checkbox",
  "tui-logger",
 ]
 
@@ -2436,15 +2462,6 @@ dependencies = [
  "tracing",
  "tracing-core",
  "tracing-log",
-]
-
-[[package]]
-name = "tui-checkbox"
-version = "0.4.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c01f910e39898ee1ce7fd9194dd161d0af20c9270ee3470a2b64f0a6619c226d"
-dependencies = [
- "ratatui",
 ]
 
 [[package]]

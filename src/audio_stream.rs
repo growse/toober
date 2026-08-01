@@ -1,30 +1,32 @@
 use anyhow::{Context, Result};
 use atomic_float::AtomicF32;
 use cpal::traits::{DeviceTrait, StreamTrait};
-use cpal::{Device, InputCallbackInfo, OutputCallbackInfo, Stream, StreamConfig};
+use cpal::{
+    BufferSize, Device, InputCallbackInfo, OutputCallbackInfo, SampleFormat, Stream, StreamConfig,
+};
 use rtrb::{Consumer, Producer};
 use std::ops::Sub;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU32};
-use std::time::Instant;
-use tracing::{error, info};
+use tracing::error;
 
 /// A wrapper around a PCM Stream that can output a current meter level
-pub struct StreamWithMeter {
+pub struct AudioStream {
     meter: Arc<AtomicF32>,
     stream: Stream,
+    stream_config: StreamConfig,
     pub(crate) name: String,
     paused: AtomicBool,
-    pub latency_meter: Arc<AtomicU32>,
+    latency_meter: Arc<AtomicU32>,
 }
 
-impl StreamWithMeter {
+impl AudioStream {
     pub(crate) fn new_input(
         device: Device,
         stream_config: StreamConfig,
         mut rb_producer: Producer<f32>,
-    ) -> Result<StreamWithMeter> {
+    ) -> Result<AudioStream> {
         let build_stream =
             |stream_config: StreamConfig, meter: Arc<AtomicF32>, latency_meter: Arc<AtomicU32>| {
                 device
@@ -60,7 +62,7 @@ impl StreamWithMeter {
         stream_config: StreamConfig,
 
         mut rb_consumer: Consumer<f32>,
-    ) -> Result<StreamWithMeter> {
+    ) -> Result<AudioStream> {
         let build_stream =
             |stream_config: StreamConfig, meter: Arc<AtomicF32>, latency_meter: Arc<AtomicU32>| {
                 device
@@ -82,7 +84,7 @@ impl StreamWithMeter {
                             let db = peak.to_db();
                             meter.store(db, Relaxed);
                         },
-                        move |err| error!("stream error: {err}"),
+                        move |err| error!("output stream error: {err}"),
                         None,
                     )
                     .context("Unable to build output stream")
@@ -94,26 +96,37 @@ impl StreamWithMeter {
         device: Device,
         stream_config: StreamConfig,
         build_stream: impl FnOnce(StreamConfig, Arc<AtomicF32>, Arc<AtomicU32>) -> Result<Stream>,
-    ) -> Result<StreamWithMeter> {
+    ) -> Result<AudioStream> {
         let name = device.description()?.name().to_string();
         let meter = Arc::new(AtomicF32::new(FLOOR));
         let latency_meter = Arc::new(AtomicU32::new(0));
 
         let stream = build_stream(stream_config, meter.clone(), latency_meter.clone())?;
         stream.play()?;
-        Ok(StreamWithMeter {
+        Ok(AudioStream {
             meter,
             stream,
+            stream_config,
             paused: AtomicBool::new(false),
             name,
             latency_meter,
         })
     }
+
     pub(crate) fn level(&self) -> f32 {
         self.meter.load(Relaxed)
     }
     pub(crate) fn latency(&self) -> u32 {
         self.latency_meter.load(Relaxed)
+    }
+    pub(crate) fn sample_rate(&self) -> u32 {
+        self.stream_config.sample_rate
+    }
+    pub(crate) fn sample_format(&self) -> SampleFormat {
+        SampleFormat::F32
+    }
+    pub(crate) fn buffer_size(&self) -> BufferSize {
+        self.stream_config.buffer_size
     }
 
     pub fn is_muted(&self) -> bool {
